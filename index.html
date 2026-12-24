@@ -6074,6 +6074,19 @@ body{background:var(--ivory);color:var(--forest)}
   .admin-report-includes{padding:16px}
 }
 
+
+/* Superadmin edit mode uses the shared event wizard inside the fixed admin shell.
+   Keep the wizard's own zero-padding rule from covering the fixed sidebar. */
+@media(min-width:1100px){
+  body.admin-entry-mode.admin-authenticated .organizer-dialog:has(#organizerEventFormView:not([hidden])) .organizer-dialog-body{
+    padding:0 0 0 264px!important;
+  }
+}
+@media(min-width:1100px) and (max-width:1399px){
+  body.admin-entry-mode.admin-authenticated .organizer-dialog:has(#organizerEventFormView:not([hidden])) .organizer-dialog-body{
+    padding-left:238px!important;
+  }
+}
 </style>
 <script src="./config.js"></script>
   <link rel="icon" type="image/png" sizes="64x64" href="/eventara-budaya/favicon.png?v=2">

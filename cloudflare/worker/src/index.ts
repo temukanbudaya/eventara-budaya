@@ -1250,6 +1250,113 @@ async function route(request: Request, env: Env): Promise<Response> {
     return response({ events: await Promise.all(rows.map(row => toEvent(row, url.origin, env))) });
   }
 
+  const adminEditMatch = path.match(/^\/api\/admin\/events\/([^/]+)\/edit$/);
+  if (method === "PUT" && adminEditMatch) {
+    if (!user) return failure("Autentikasi diperlukan.", 401);
+    const denied = await requireRole(user, env, "superadmin");
+    if (denied) return denied;
+
+    const id = decodeURIComponent(adminEditMatch[1]);
+    const existing = await findEvent(env, id);
+    if (!existing) return failure("Acara tidak ditemukan.", 404);
+    if (existing.status === "deleted") {
+      return failure("Pulihkan acara dari tempat sampah sebelum mengedit informasinya.", 409);
+    }
+    if (existing.cancellation_requested) {
+      return failure("Selesaikan permohonan pembatalan sebelum mengedit acara.", 409);
+    }
+
+    const body = await readBody(request) as EventInput;
+    const organizerName = textValue(body.organizerName ?? existing.organizer_name, 180);
+    if (!organizerName) return failure("Nama penyelenggara acara wajib diisi.", 400);
+
+    let fields = cleanEvent(body);
+    fields = await resolveEventLocationFields(fields, String(fields.map_link || ""), env, existing);
+
+    // Keep older fields intact when the editor does not submit them.
+    if (!Object.prototype.hasOwnProperty.call(body, "culturalRelevance")) {
+      fields.cultural_relevance = existing.cultural_relevance || "";
+    }
+    if (!Object.prototype.hasOwnProperty.call(body, "contactName")) fields.contact_name = existing.contact_name || "";
+    if (!Object.prototype.hasOwnProperty.call(body, "contactWhatsapp")) fields.contact_whatsapp = existing.contact_whatsapp || "";
+    if (!Object.prototype.hasOwnProperty.call(body, "contactInfo")) fields.contact_info = existing.contact_info || "";
+    if (!Object.prototype.hasOwnProperty.call(body, "contactAlternative")) fields.contact_alternative = existing.contact_alternative || "";
+    if (!Object.prototype.hasOwnProperty.call(body, "ticketTypes")) {
+      fields.ticket_types_json = existing.ticket_types_json || "[]";
+      fields.ticket_price = existing.ticket_price || "";
+    }
+    if (!Object.prototype.hasOwnProperty.call(body, "responsibilityLetterName")) {
+      fields.responsibility_letter_name = existing.responsibility_letter_name || "";
+    }
+
+    if (!fields.title) return failure("Nama acara wajib diisi.", 400);
+    const validationError = submissionValidationError(fields, "superadmin-edit");
+    if (validationError) return failure(validationError, 400);
+
+    const hasPosterGallery = Object.prototype.hasOwnProperty.call(body, "posterGallery");
+    const storedGallery = parseJson<StoredPoster[]>(existing.poster_gallery_json, []);
+    const galleryResult = hasPosterGallery
+      ? normalizePosterGallery(body.posterGallery)
+      : { items: storedGallery, error: "" };
+    if (galleryResult.error) return failure(galleryResult.error, 400);
+
+    const submittedPosterPath = body.posterUrl
+      ? drivePosterUrl(textValue(body.posterUrl, 1000))
+      : "";
+    if (body.posterUrl && !submittedPosterPath && !galleryResult.items.length) {
+      return failure("Tautan poster tidak valid. Periksa kembali galeri poster acara.", 400);
+    }
+
+    const posterPath = hasPosterGallery
+      ? (galleryResult.items[0]?.url || "")
+      : (submittedPosterPath || existing.poster_path || "");
+    const posterName = hasPosterGallery
+      ? (galleryResult.items[0]?.name || textValue(body.posterName, 200) || "Poster acara")
+      : submittedPosterPath
+        ? (textValue(body.posterName, 200) || "Poster acara")
+        : existing.poster_name;
+    const posterContentType = hasPosterGallery
+      ? (galleryResult.items[0]?.contentType || "")
+      : submittedPosterPath
+        ? "image/*"
+        : existing.poster_content_type;
+    const posterGalleryJson = hasPosterGallery
+      ? JSON.stringify(galleryResult.items)
+      : (existing.poster_gallery_json || JSON.stringify(storedGallery));
+
+    const timestamp = now();
+    const history = eventHistory(existing);
+    history.push({
+      at: timestamp,
+      action: "Informasi acara diperbarui oleh Superadmin",
+      note: "Perubahan disimpan tanpa mengubah status atau kepemilikan acara.",
+    });
+
+    // Deliberately do not write owner_id, legacy_owner_id, status, publisher, or publication fields.
+    const ok = await updateEventIfStatus(env, existing.id, existing.status, {
+      ...fields,
+      organizer_name: organizerName,
+      poster_path: posterPath,
+      poster_name: posterName,
+      poster_content_type: posterContentType,
+      poster_gallery_json: posterGalleryJson,
+      updated_at: timestamp,
+      history_json: JSON.stringify(history.slice(-40)),
+    });
+    if (!ok) {
+      return failure("Acara berubah saat sedang diedit. Muat ulang daftar acara lalu coba lagi.", 409);
+    }
+
+    await audit(
+      env,
+      user,
+      "event_content_updated_by_superadmin",
+      existing.id,
+      existing.title + " | Informasi acara diperbarui oleh Superadmin.",
+    );
+    return response({ id: existing.id, status: existing.status, updatedAt: timestamp });
+  }
+
   if (method === "GET" && path === "/api/admin/promotions/premium") {
     if (!user) return failure("Autentikasi diperlukan.", 401);
     const denied = await requireRole(user, env, "superadmin");

@@ -9811,7 +9811,7 @@ function renderAdminManageEvents(){
       if(item.deletedAt)card.appendChild(adminText('p','admin-manage-meta','Dipindahkan ke tempat sampah: '+item.deletedAt+' · '+(item.deletedBy||'Admin')));
     }
     const actions=adminText('div','admin-manage-actions','');
-    if(organizerRole==='superadmin'&&item.status!=='deleted'){
+    if(organizerRole==='superadmin'&&item.status!=='deleted'&&!item.cancellationRequested){
       const edit=document.createElement('button');
       edit.type='button';
       edit.className='organizer-secondary';
@@ -10817,6 +10817,8 @@ function resetOrganizerEventForm(){
   editingEventId='';adminEditingEvent=false;existingPosterUrl='';currentSubmissionKey=newOrganizerSubmissionKey();
   organizerTicketTypesDraft=[];
   document.getElementById('organizerEventForm').reset();
+  const formBackButton=document.getElementById('organizerFormBack');
+  if(formBackButton)formBackButton.style.removeProperty('display');
   const publisherName=String(organizerProfile?.displayName||organizerUser?.name||'Akun Eventara').trim();
   const publisherNameNode=document.getElementById('eventPublisherName');
   if(publisherNameNode)publisherNameNode.textContent=publisherName;
@@ -10849,6 +10851,11 @@ function openOrganizerEventForEdit(item,options={}){
   if(options.admin===true&&organizerRole!=='superadmin')return;
   resetOrganizerEventForm();
   adminEditingEvent=options.admin===true;
+  const formBackButton=document.getElementById('organizerFormBack');
+  if(formBackButton){
+    if(adminEditingEvent)formBackButton.style.setProperty('display','inline-flex','important');
+    else formBackButton.style.removeProperty('display');
+  }
   editingEventId=item.id;
   existingPosterUrl=item.posterPath||item.posterUrl||'';
   organizerPosterGalleryDraft=(Array.isArray(item.posterGallery)&&item.posterGallery.length

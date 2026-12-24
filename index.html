@@ -9235,6 +9235,7 @@ let organizerRole='organizer';
 let organizerDashboardEventFilter='all';
 let organizerStep=1;
 let editingEventId='';
+let adminEditingEvent=false;
 let existingPosterUrl='';
 let organizerPosterGalleryDraft=[];
 const organizerPosterMaxCount=10;
@@ -9770,7 +9771,8 @@ async function loadAdminManageEvents(){
     adminManagedEvents=Array.isArray(payload.events)?payload.events:[];
     renderAdminManageEvents();
     organizerSetMessage('adminEventsMessage',adminManagedEvents.length+' acara ditemukan.','success');
-  }catch(error){organizerSetMessage('adminEventsMessage',error.message||'Daftar acara gagal dimuat.','error');}
+    return true;
+  }catch(error){organizerSetMessage('adminEventsMessage',error.message||'Daftar acara gagal dimuat.','error');return false;}
 }
 function adminTodayJakarta(){
   return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -9809,6 +9811,14 @@ function renderAdminManageEvents(){
       if(item.deletedAt)card.appendChild(adminText('p','admin-manage-meta','Dipindahkan ke tempat sampah: '+item.deletedAt+' · '+(item.deletedBy||'Admin')));
     }
     const actions=adminText('div','admin-manage-actions','');
+    if(organizerRole==='superadmin'&&item.status!=='deleted'){
+      const edit=document.createElement('button');
+      edit.type='button';
+      edit.className='organizer-secondary';
+      edit.textContent='Perbaiki Acara';
+      edit.addEventListener('click',()=>openOrganizerEventForEdit(item,{admin:true}));
+      actions.appendChild(edit);
+    }
     if(item.status==='deleted'){
       const restoreTrash=document.createElement('button');restoreTrash.type='button';restoreTrash.className='organizer-secondary';restoreTrash.textContent='Pulihkan dari tempat sampah';
       restoreTrash.addEventListener('click',()=>restoreDeletedAdminEvent(item));
@@ -10804,7 +10814,7 @@ function addOrganizerTicketType(ticket={}){
 }
 document.getElementById('addEventTicketType').addEventListener('click',()=>addOrganizerTicketType());
 function resetOrganizerEventForm(){
-  editingEventId='';existingPosterUrl='';currentSubmissionKey=newOrganizerSubmissionKey();
+  editingEventId='';adminEditingEvent=false;existingPosterUrl='';currentSubmissionKey=newOrganizerSubmissionKey();
   organizerTicketTypesDraft=[];
   document.getElementById('organizerEventForm').reset();
   const publisherName=String(organizerProfile?.displayName||organizerUser?.name||'Akun Eventara').trim();
@@ -10835,8 +10845,10 @@ function setOrganizerEventCategory(value){
   field.value=canonical||'';
   updateOrganizerCategoryHelp();
 }
-function openOrganizerEventForEdit(item){
+function openOrganizerEventForEdit(item,options={}){
+  if(options.admin===true&&organizerRole!=='superadmin')return;
   resetOrganizerEventForm();
+  adminEditingEvent=options.admin===true;
   editingEventId=item.id;
   existingPosterUrl=item.posterPath||item.posterUrl||'';
   organizerPosterGalleryDraft=(Array.isArray(item.posterGallery)&&item.posterGallery.length
@@ -10879,11 +10891,15 @@ function openOrganizerEventForEdit(item){
   renderOrganizerPosterGallery();
   renderOrganizerLocationMode();
   document.getElementById('eventConsent').checked=true;
-  document.getElementById('organizerProfileNote').textContent='Perbaiki pengajuan acara ini sesuai catatan admin. Setelah dikirim ulang, status kembali menjadi menunggu verifikasi.';
+  document.getElementById('organizerProfileNote').textContent=adminEditingEvent
+    ?'Mode Superadmin: perubahan hanya memperbarui informasi acara. Pemilik dan status acara tidak akan berubah.'
+    :'Perbaiki pengajuan acara ini sesuai catatan admin. Setelah dikirim ulang, status kembali menjadi menunggu verifikasi.';
   organizerStep=1;renderOrganizerStep();updateOrganizerPreview();
-  document.getElementById('organizerEventFormTitle').textContent='PERBAIKI PENGAJUAN ACARA';
-  document.getElementById('organizerSubmit').textContent='Kirim ulang untuk verifikasi';
-  organizerSetMessage('organizerFormMessage',item.adminNote?'Catatan admin: '+item.adminNote:'Perbaiki informasi acara yang diperlukan.','');
+  document.getElementById('organizerEventFormTitle').textContent=adminEditingEvent?'PERBAIKI INFORMASI ACARA':'PERBAIKI PENGAJUAN ACARA';
+  document.getElementById('organizerSubmit').textContent=adminEditingEvent?'Simpan Perubahan':'Kirim ulang untuk verifikasi';
+  organizerSetMessage('organizerFormMessage',adminEditingEvent
+    ?'Perubahan akan disimpan langsung tanpa mengubah status atau pemilik acara.'
+    :item.adminNote?'Catatan admin: '+item.adminNote:'Perbaiki informasi acara yang diperlukan.','');
   organizerShowView('organizerEventFormView');
 }
 document.getElementById('newEventButton').addEventListener('click',()=>{
@@ -11061,7 +11077,14 @@ document.getElementById('organizerStepNext').addEventListener('click',()=>{
   if(organizerStep<4){organizerStep+=1;renderOrganizerStep();updateOrganizerPreview();}
 });
 document.getElementById('organizerStepPrevious').addEventListener('click',()=>{if(organizerStep>1){organizerStep-=1;renderOrganizerStep();organizerSetMessage('organizerFormMessage','');}});
-document.getElementById('organizerFormBack').addEventListener('click',()=>{renderOrganizerDashboard();organizerShowView('organizerDashboardView');});
+document.getElementById('organizerFormBack').addEventListener('click',()=>{
+  if(adminEditingEvent){
+    editingEventId='';existingPosterUrl='';adminEditingEvent=false;
+    openAdminManageEvents(document.getElementById('adminEventStatus').value||'all');
+    return;
+  }
+  renderOrganizerDashboard();organizerShowView('organizerDashboardView');
+});
 document.getElementById('eventFormat').addEventListener('change',renderOrganizerLocationMode);
 let renderedOrganizerTicketType='Gratis';
 function renderOrganizerTicketType(){
@@ -11166,7 +11189,7 @@ document.getElementById('organizerEventForm').addEventListener('submit',async ev
   event.preventDefault();
   if(organizerStep!==4||!validateOrganizerStep())return;
   if(!document.getElementById('eventConsent').checked){organizerSetMessage('organizerFormMessage','Konfirmasi kebenaran informasi wajib dicentang.','error');return;}
-  if(!organizerPosterGalleryDraft.length){organizerSetMessage('organizerPosterUploadStatus','Tambahkan minimal satu poster acara.','error');return;}
+  if(!organizerPosterGalleryDraft.length&&!adminEditingEvent){organizerSetMessage('organizerPosterUploadStatus','Tambahkan minimal satu poster acara.','error');return;}
   const button=document.getElementById('organizerSubmit');button.disabled=true;button.textContent='Mengirim…';
   const uploadedGallery=[];
   try{
@@ -11176,9 +11199,9 @@ document.getElementById('organizerEventForm').addEventListener('submit',async ev
       if(!driveUrl)throw new Error('Poster '+(index+1)+' tidak memiliki tautan Google Drive yang valid. Periksa kembali galeri poster.');
       uploadedGallery.push({url:driveUrl,name:item.name||'Poster acara',contentType:'image/*'});
     }
-    if(!uploadedGallery.length)throw new Error('Tambahkan minimal satu poster yang valid.');
-    const firstPoster=uploadedGallery[0];
-    const posterUrl=firstPoster.url||'';
+    if(!uploadedGallery.length&&!adminEditingEvent)throw new Error('Tambahkan minimal satu poster yang valid.');
+    const firstPoster=uploadedGallery[0]||null;
+    const posterUrl=firstPoster?.url||'';
     organizerSetMessage('organizerFormMessage','Menyimpan pengajuan acara…');
     const payload={
       title:document.getElementById('eventTitle').value.trim(),
@@ -11209,12 +11232,23 @@ document.getElementById('organizerEventForm').addEventListener('submit',async ev
       contactInfo:document.getElementById('eventContactInfo').value.trim(),
       contactAlternative:document.getElementById('eventContactAlternative').value.trim(),
       posterUrl,
-      posterName:firstPoster.name||'Poster acara',
-      posterGallery:uploadedGallery,
+      posterName:firstPoster?.name||'Poster acara',
+      posterGallery:uploadedGallery.length?uploadedGallery:undefined,
       status:'pending',
       submissionKey:currentSubmissionKey
     };
-    if(editingEventId){
+    if(editingEventId&&adminEditingEvent){
+      const targetId=editingEventId;
+      await organizerApi('/api/admin/events/'+encodeURIComponent(targetId)+'/edit',{
+        method:'PUT',
+        body:JSON.stringify(payload)
+      });
+      editingEventId='';existingPosterUrl='';adminEditingEvent=false;currentSubmissionKey='';
+      organizerShowView('organizerAdminManageEventsView');
+      const refreshed=await loadAdminManageEvents();
+      await loadAdminDashboard();
+      if(refreshed)organizerSetMessage('adminEventsMessage','Informasi acara berhasil diperbarui. Status dan pemilik acara tetap dipertahankan.','success');
+    }else if(editingEventId){
       await organizerApi('/api/organizer/events/'+encodeURIComponent(editingEventId),{method:'PUT',body:JSON.stringify(payload)});
       editingEventId='';existingPosterUrl='';
       await loadOrganizerWorkspace();organizerShowView('organizerDashboardView');
@@ -11237,7 +11271,7 @@ document.getElementById('organizerEventForm').addEventListener('submit',async ev
       }
     }
   }catch(error){organizerSetMessage('organizerFormMessage',error.message||'Pengajuan gagal dikirim.','error');}
-  finally{button.disabled=false;button.textContent=editingEventId?'Kirim ulang untuk verifikasi':'Kirim untuk verifikasi';}
+  finally{button.disabled=false;button.textContent=adminEditingEvent?'Simpan Perubahan':editingEventId?'Kirim ulang untuk verifikasi':'Kirim untuk verifikasi';}
 });
 
 if(eventaraAdminEntry)organizerOpen();
